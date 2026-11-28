@@ -170,6 +170,29 @@ class IsvoroMarketTests(unittest.TestCase):
         self.assertIn("尚未建立", result["message"])
         cached.assert_called_once()
 
+    def test_offline_market_skips_loop_and_allows_account_removal(self):
+        with patch.object(admin, "ISVORO_MARKET_AVAILABLE", False), \
+                patch.dict(admin.ISVORO_MARKET_CACHE, {"items": [{"id": "1"}], "error": "old error", "running": True}, clear=True), \
+                patch.object(admin, "ISVORO_MARKET_THREAD", None):
+            admin.start_isvoro_market_loop()
+            self.assertIsNone(admin.ISVORO_MARKET_THREAD)
+            self.assertEqual(admin.ISVORO_MARKET_CACHE["error"], "")
+            self.assertFalse(admin.ISVORO_MARKET_CACHE["running"])
+            self.assertEqual(admin.ISVORO_MARKET_CACHE["items"], [])
+            with self.assertRaises(ValueError) as ctx:
+                admin.refresh_isvoro_market(account_id="iv", evaluate=True, automatic=True)
+            self.assertIn("已下架", str(ctx.exception))
+
+            value = admin.default_config()
+            value["isvoro_market"] = {"enabled": True, "interval_seconds": 600, "account_id": "deleted-iv", "items": [{
+                "id": "rule", "target": "renewal", "region": "中国香港", "renewal_price": 30,
+                "direction": "discount", "rate_threshold": 10, "amount_threshold": None, "enabled": True,
+            }]}
+            normalized = admin.validate_config(value)
+            self.assertFalse(normalized["isvoro_market"]["enabled"])
+            self.assertEqual(normalized["isvoro_market"]["account_id"], "")
+            self.assertEqual(len(normalized["isvoro_market"]["items"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

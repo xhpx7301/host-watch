@@ -1696,7 +1696,7 @@
   </section>
 
   <section class="page-panel" id="page-market" data-page="market" aria-labelledby="page-title" hidden>
-    <div class="market-toolbar"><div><span class="eyebrow">VPS SECOND-HAND MARKET</span><p id="market-snapshot-state" class="state">等待读取市场</p></div><div class="actions"><label>市场<select id="market-provider"><option value="akile">Akile 交易市场</option><option value="isvoro">Isvoro 二手市场</option></select></label><button type="button" id="market-refresh" class="primary">刷新市场商品</button><button type="button" id="market-open-notifications">管理市场通知</button><a class="market-source-link" id="market-source-link" href="https://akile.ai/console/pushshop" target="_blank" rel="noopener noreferrer">打开官网 ↗</a></div></div>
+    <div class="market-toolbar"><div><span class="eyebrow">VPS SECOND-HAND MARKET</span><p id="market-snapshot-state" class="state">等待读取市场</p></div><div class="actions"><label>市场<select id="market-provider"><option value="akile">Akile 交易市场</option></select></label><button type="button" id="market-refresh" class="primary">刷新市场商品</button><button type="button" id="market-open-notifications">管理市场通知</button><a class="market-source-link" id="market-source-link" href="https://akile.ai/console/pushshop" target="_blank" rel="noopener noreferrer">打开官网 ↗</a></div></div>
     <div class="panel-card market-settings">
       <div class="section-head"><div><h2>市场账户</h2><p>选择读取市场商品的已保存账户。监控规则和 Telegram 提醒在“二手市场通知”中管理。</p></div><button type="button" class="card-save" data-save-card="market">保存市场账户</button></div>
       <div class="form-grid"><label><span id="market-account-label">网站账户</span><select id="market-account"><option value="">请选择已保存的账户</option></select></label></div>
@@ -1712,10 +1712,10 @@
     <div class="section-body">
     <div class="panel-card market-settings">
       <div class="section-head"><div><h2>二手市场提醒设置</h2><p>规则满足时通过 Telegram 提醒；启用后由服务器持续检查，关闭网页不影响后台监控。</p></div><button type="button" class="card-save" data-save-card="market">保存通知设置</button></div>
-      <div class="form-grid"><label>市场<select id="market-notification-provider"><option value="akile">Akile 交易市场</option><option value="isvoro">Isvoro 二手市场</option></select></label><label><span id="market-notification-account-label">网站账户</span><select id="market-notification-account"><option value="">请选择已保存的账户</option></select></label><label>后台监控<select id="market-notification-enabled"><option value="off">已暂停</option><option value="on">开启监控与 Telegram 通知</option></select></label><label>检查间隔（秒）<input id="market-notification-interval" type="number" min="30" max="3600" step="1" value="60"></label></div>
+      <div class="form-grid"><label>市场<select id="market-notification-provider"><option value="akile">Akile 交易市场</option></select></label><label><span id="market-notification-account-label">网站账户</span><select id="market-notification-account"><option value="">请选择已保存的账户</option></select></label><label>后台监控<select id="market-notification-enabled"><option value="off">已暂停</option><option value="on">开启监控与 Telegram 通知</option></select></label><label>检查间隔（秒）<input id="market-notification-interval" type="number" min="30" max="3600" step="1" value="60"></label></div>
       <p class="hint">账户沿用“网站账户”中保存的对应商家账户与出口；“检查已保存规则”会按规则发送 Telegram。</p>
       <div class="market-formula"><strong>剩余价值 = 周期续费金额 × 剩余天数 ÷ 周期天数</strong><span>折价/溢价金额 = 剩余价值 − 售价；比例 = 折价/溢价金额 ÷ 续费月付价。续费月付价 = 周期续费金额 ÷ 周期月数；到期时间用于计算剩余价值并过滤已到期挂单。</span></div>
-      <p class="hint" id="market-order-note">Akile 交易市场购买要求用户在官网完成 Passkey 验证；Isvoro 仅提供市场提醒。HostWatch 不会自动购买或付款。</p>
+      <p class="hint" id="market-order-note">Akile 交易市场购买要求用户在官网完成 Passkey 验证。HostWatch 不会自动购买或付款。</p>
     </div>
     <div class="panel-card market-settings"><div class="section-head"><div><h2>指定商品规则</h2><p>折价设最低节省值（≥），溢价设最高额外成本（≤，折价也满足）。比例或金额留空表示不使用。</p></div><div class="actions"><button type="button" id="market-test-notification">测试通知</button><button type="button" id="market-check">检查已保存规则</button><button type="button" class="card-save" data-save-card="market">保存商品规则</button></div></div>
     <!-- market-threshold-help:start -->

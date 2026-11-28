@@ -76,6 +76,10 @@ TELEGRAM_ROUTES = {
 }
 ISVORO_MARKET_LOCK = threading.RLock()
 ISVORO_MARKET_CACHE = {"updated_at": "", "items": [], "error": "", "running": False}
+# Isvoro's second-hand marketplace is currently offline; keep config and adapter
+# code intact for future re-adaptation while preventing background polling errors.
+ISVORO_MARKET_AVAILABLE = False
+ISVORO_MARKET_OFFLINE_MESSAGE = "Isvoro 二手市场已下架，暂不可用"
 # BandwagonHost keeps the email-code challenge in the login session. Keep only
 # short-lived, in-memory sessions so an administrator can finish that login
 # without persisting the code or merchant cookies in configuration backups.
@@ -3138,7 +3142,11 @@ def _normalize_market_config(value: object, accounts: list[dict], provider: str,
     account_id = str(value.get("account_id", ""))
     account_ids = {row["id"] for row in accounts if row.get("provider") == provider}
     if account_id and account_id not in account_ids:
-        raise ValueError(f"请为交易市场选择已保存的 {label} 网站账户")
+        if provider == "isvoro" and not ISVORO_MARKET_AVAILABLE:
+            account_id = ""
+            enabled = False
+        else:
+            raise ValueError(f"请为交易市场选择已保存的 {label} 网站账户")
     rows = value.get("items", [])
     if not isinstance(rows, list) or len(rows) > 100:
         raise ValueError(f"{label}市场规则最多 100 项")
@@ -3196,7 +3204,10 @@ def _normalize_market_config(value: object, accounts: list[dict], provider: str,
             raise ValueError("每条市场规则至少设置一个比例或金额阈值")
         normalized.append(rule)
     if enabled and (not account_id or not any(row["enabled"] for row in normalized)):
-        raise ValueError(f"启用交易市场前请选择 {label} 账户并添加启用的规则")
+        if provider == "isvoro" and not ISVORO_MARKET_AVAILABLE:
+            enabled = False
+        else:
+            raise ValueError(f"启用交易市场前请选择 {label} 账户并添加启用的规则")
     return {"enabled": enabled, "interval_seconds": interval, "account_id": account_id, "items": normalized}
 
 
@@ -6379,6 +6390,8 @@ def _evaluate_isvoro_market(config: dict, items: list[dict], rule_id: str = "") 
 
 
 def refresh_isvoro_market(*, account_id: str = "", evaluate: bool = False, automatic: bool = False, rule_id: str = "") -> dict:
+    if not ISVORO_MARKET_AVAILABLE:
+        raise ValueError(ISVORO_MARKET_OFFLINE_MESSAGE)
     if not ISVORO_MARKET_RUN_LOCK.acquire(blocking=False):
         raise ValueError("Isvoro 交易市场正在刷新，请稍后重试")
     try:
@@ -6426,6 +6439,10 @@ def refresh_isvoro_market(*, account_id: str = "", evaluate: bool = False, autom
 
 
 def _isvoro_market_loop() -> None:
+    if not ISVORO_MARKET_AVAILABLE:
+        with ISVORO_MARKET_LOCK:
+            ISVORO_MARKET_CACHE.update(updated_at="", items=[], error="", running=False)
+        return
     deadline = 0.0
     failures = 0
     while True:
@@ -6469,6 +6486,10 @@ ISVORO_MARKET_MAX_FAILURES = 3
 
 def start_isvoro_market_loop() -> None:
     global ISVORO_MARKET_THREAD
+    if not ISVORO_MARKET_AVAILABLE:
+        with ISVORO_MARKET_LOCK:
+            ISVORO_MARKET_CACHE.update(updated_at="", items=[], error="", running=False)
+        return
     if not ISVORO_MARKET_THREAD or not ISVORO_MARKET_THREAD.is_alive():
         ISVORO_MARKET_THREAD = threading.Thread(target=_isvoro_market_loop, name="isvoro-market-monitor", daemon=True)
         ISVORO_MARKET_THREAD.start()
@@ -6852,8 +6873,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/market":
             provider = dict(parse_qsl(urlsplit(self.path).query)).get("provider", "akile")
             if provider == "isvoro":
-                output = _isvoro_market_snapshot()
-                output["running"] = current_config()["isvoro_market"]["enabled"]
+                if not ISVORO_MARKET_AVAILABLE:
+                    output = {"items": [], "results": [], "updated_at": "", "error": "", "running": False, "available": False}
+                else:
+                    output = _isvoro_market_snapshot()
+                    output["running"] = current_config()["isvoro_market"]["enabled"]
             else:
                 output = _akile_market_snapshot()
                 output["running"] = current_config()["akile_market"]["enabled"]
@@ -7122,6 +7146,8 @@ class Handler(BaseHTTPRequestHandler):
                 provider = str(submitted.get("provider", "akile")).strip().casefold()
                 if provider not in {"akile", "isvoro"}:
                     raise ValueError("交易市场商家无效")
+                if provider == "isvoro" and not ISVORO_MARKET_AVAILABLE:
+                    raise ValueError(ISVORO_MARKET_OFFLINE_MESSAGE)
                 label = "Isvoro 二手市场" if provider == "isvoro" else "Akile 交易市场"
                 token, chat_id = effective_telegram(current_config(), "market")
                 if not token or not chat_id:

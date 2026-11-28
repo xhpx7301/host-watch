@@ -81,6 +81,22 @@ class AdminAPITests(unittest.TestCase):
             self.assertEqual(code, 200)
             refresh.assert_called_once_with(account_id="ak", evaluate=True, rule_id="rule-1")
 
+    def test_isvoro_market_endpoints_report_offline_safely(self):
+        with patch.object(admin, "ISVORO_MARKET_AVAILABLE", False):
+            code, body = self.get_request("/api/market?provider=isvoro")
+            self.assertEqual(code, 200)
+            payload = json.loads(body)
+            self.assertEqual(payload["items"], [])
+            self.assertEqual(payload["error"], "")
+            self.assertFalse(payload["running"])
+            self.assertFalse(payload["available"])
+            for path in ("/api/market/refresh", "/api/market/check", "/api/market/test-notification"):
+                with self.subTest(path=path), patch.object(admin, "telegram_call") as send:
+                    code, body = self.request(path, {"provider": "isvoro", "account_id": "iv"})
+                    self.assertEqual(code, 400)
+                    self.assertIn("已下架", json.loads(body)["error"])
+                    send.assert_not_called()
+
     def test_expired_session_does_not_trigger_browser_basic_auth_prompt(self):
         with patch.object(admin, "authorized", return_value=False):
             connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port)

@@ -83,7 +83,7 @@ const pages = {
   overview: { title: "运行概览", description: "每分钟查看大盘、监控、通知、抢购的状态与最近刷新记录。" },
   catalog: { title: "VPS 库存大盘", description: "浏览商家全部公开套餐或地区分类，选择你关心的 VPS 加入补货提醒。" },
   seckill: { title: "VPS 补货抢购", description: "从库存监控或库存通知选择商品，配置优惠码和账户后执行补货抢购。" },
-  market: { title: "二手交易市场", description: "浏览 Akile 和 Isvoro 的二手挂单，查看续费价格、到期时间及估算折价或溢价。" },
+  market: { title: "二手交易市场", description: "浏览 Akile 的二手挂单，查看续费价格、到期时间及估算折价或溢价。" },
   "market-notifications": { title: "二手市场通知", description: "设置二手挂单提醒条件，检查指定商品是否仍在市场，并接收 Telegram 通知。" },
   "account-balance": { title: "账户余额通知", description: "分别配置独角鲸云和 Hytron 的账户、检查间隔、阈值与通知条件。" },
   telegram: { title: "Telegram 通知", description: "配置默认机器人，并为不同通知类型分配独立机器人。" },
@@ -167,6 +167,7 @@ window.addEventListener("hashchange", () => navigatePage(location.hash.slice(1),
 const initialPage = location.hash.slice(1) || sessionStorage.getItem("hostwatch-current-page") || "overview";
 navigatePage(initialPage, { history: false, focus: false });
 
+const ISVORO_MARKET_ENABLED = false;
 const emptyMarketSnapshot = () => ({ items: [], results: [], updated_at: "", error: "" });
 const marketSnapshotsByProvider = { akile: emptyMarketSnapshot(), isvoro: emptyMarketSnapshot() };
 let marketSnapshot = marketSnapshotsByProvider.akile;
@@ -175,7 +176,10 @@ let marketRuleTestBusy = "";
 const marketRuleTestMessages = new Map();
 let marketNotificationTestBusy = false;
 let marketPage = 0;
-function activeMarketProvider() { return document.querySelector("#market-provider")?.value || "akile"; }
+function activeMarketProvider() {
+  const value = document.querySelector("#market-provider")?.value;
+  return ISVORO_MARKET_ENABLED && value === "isvoro" ? "isvoro" : "akile";
+}
 function marketConfig() { const isvoro = activeMarketProvider() === "isvoro", key = isvoro ? "isvoro_market" : "akile_market"; return config[key] ||= { enabled: false, interval_seconds: isvoro ? 600 : 60, account_id: "", items: [] }; }
 let accountBalanceSnapshot = { accounts: [], updated_at: "", error: "", running: false };
 const balanceProviderDefinitions = {
@@ -691,8 +695,9 @@ for (const id of ["market-account", "market-notification-account", "market-notif
   renderMarket();
 });
 for (const id of ["market-provider", "market-notification-provider"]) document.getElementById(id).addEventListener("change", event => {
-  const nextProvider = event.currentTarget.value;
-  document.getElementById(id === "market-provider" ? "market-notification-provider" : "market-provider").value = nextProvider;
+  const nextProvider = ISVORO_MARKET_ENABLED && event.currentTarget.value === "isvoro" ? "isvoro" : "akile";
+  document.getElementById("market-provider").value = nextProvider;
+  document.getElementById("market-notification-provider").value = nextProvider;
   marketSnapshot = marketSnapshotsByProvider[nextProvider] ||= emptyMarketSnapshot();
   marketPage = 0; renderMarketSettings(); renderMarketRuleDetails(); renderMarket(); void loadMarketSnapshot();
 });
@@ -3753,7 +3758,7 @@ function renderVpsSeckill() {
         : providerKey === "bwh"
           ? "搬瓦工使用内置官网结算适配：密码登录时自动启用官网 Remember Me，以请求更持久的登录 Cookie；认证会话在内存中缓存最长 30 天，验证仍有效时会续延本地缓存。官网未提供可用的 refresh Cookie 接口，手动导入的普通 Cookie 过期后仍需重新登录。"
         : providerKey === "isvoro"
-            ? "Isvoro 已适配普通商品待付款下单，使用 Debian12 和支付宝；首次在官网完成 hCaptcha 后导入 Cookie。二手市场仅提醒，不自动购买。"
+            ? "Isvoro 已适配普通商品待付款下单，使用 Debian12 和支付宝；首次在官网完成 hCaptcha 后导入 Cookie。"
           : providerKey === "dmit"
             ? "DMIT 下单适配尚未完成，实际自动下单暂不可用。请使用手动模式在官网下单；账户检查或配置测试通过不代表能成功下单。"
           : "该商家尚未内置自动抢购适配。请使用手动模式打开购买链接；选择自动模式会提示未适配，账户检查通过也不会创建订单。", "hint span-2");
@@ -3795,7 +3800,7 @@ function renderVpsSeckill() {
       <tr><th>Akile</th><td>官方 API + 令牌校验</td><td>不作为常规方案</td><td>API 异常时人工恢复</td><td>已适配：普通商店待付款订单；二手市场仅提醒</td></tr>
       <tr><th>独角鲸云</th><td>邮箱密码登录 API + Bearer 令牌，核对账户邮箱</td><td>暂不支持导入，令牌最长缓存 30 天</td><td>API 异常或安全验证时到官网人工处理</td><td>已适配：直接扣余额开通单台月付实例，默认开启自动续费（可逐项关闭）</td></tr>
       <tr><th>Hytron</th><td>邮箱密码登录 API + Bearer 令牌，核对账户邮箱</td><td>暂不支持手动导入；认证会话本地加密保存，最长缓存 30 天</td><td>令牌失效后正常重新登录；安全验证或 API 异常时到官网人工处理</td><td>未适配：支持节点监控、账户检查与余额通知</td></tr>
-      <tr><th>Isvoro</th><td>Cookie 主方案 + refresh Cookie</td><td>主方案</td><td>refresh 失败后人工 hCaptcha 恢复</td><td>已适配：普通商品待付款订单；二手市场仅提醒</td></tr>
+      <tr><th>Isvoro</th><td>Cookie 主方案 + refresh Cookie</td><td>主方案</td><td>refresh 失败后人工 hCaptcha 恢复</td><td>已适配：普通商品待付款订单</td></tr>
       <tr><th>VMISS</th><td>账号密码 + Remember Me</td><td>支持导入后验证</td><td>Cloudflare 或安全验证时使用</td><td>已适配：待付款发票</td></tr>
       <tr><th>DMIT</th><td>账号密码 + Remember Me</td><td>支持 Cookie + User-Agent</td><td>浏览器/IP 绑定时人工恢复</td><td>适配未完成：实际自动下单暂不可用，请到官网手动下单</td></tr>
       <tr><th>搬瓦工</th><td>账号密码 + Remember Me</td><td>支持 Cookie，减少邮箱验证</td><td>邮箱验证或会话失效时使用</td><td>已适配：待付款账单</td></tr>
@@ -5229,9 +5234,11 @@ function renderCacheSummary(summary) {
   setText("#cache-catalog-sub", catalog.rows ? `共 ${catalog.rows} 条套餐${catalog.latest_fetched_at ? ` · 最近 ${formatBeijingDate(catalog.latest_fetched_at)}` : ""}` : "尚无目录快照");
   setText("#cache-rates-metric", rates.count ? `${rates.count} 种货币` : "尚未缓存");
   setText("#cache-rates-sub", rates.fetched_at ? `${rates.fresh ? "有效缓存" : "已过 TTL"} · ${formatBeijingDate(Number(rates.fetched_at) * 1000)}` : "使用内置参考值");
-  const marketCount = (market.akile?.items || 0) + (market.isvoro?.items || 0);
+  const marketCount = (market.akile?.items || 0) + (ISVORO_MARKET_ENABLED ? (market.isvoro?.items || 0) : 0);
   setText("#cache-market-metric", `${marketCount} 条挂单`);
-  setText("#cache-market-sub", `Akile ${market.akile?.items || 0} 条 · Isvoro ${market.isvoro?.items || 0} 条`);
+  setText("#cache-market-sub", ISVORO_MARKET_ENABLED
+    ? `Akile ${market.akile?.items || 0} 条 · Isvoro ${market.isvoro?.items || 0} 条`
+    : `Akile ${market.akile?.items || 0} 条`);
   setText("#cache-auth-metric", `${auth.sessions || 0} 个会话`);
   setText("#cache-auth-sub", auth.size_bytes ? `本地加密文件 ${formatBytes(auth.size_bytes)}` : "仅在账户检查后写入");
   const assets = summary.assets || {};
