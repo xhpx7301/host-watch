@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import admin
+import notifications
 
 
 def config():
@@ -148,28 +149,45 @@ class AccountBalanceTests(unittest.TestCase):
         ])
         self.assertEqual(buttons[1]["text"], "💳 前往Hytron官网充值余额")
 
-    def test_balance_retries_only_the_failed_pushplus_channel(self):
+    def test_balance_retries_only_the_failed_wecom_channel(self):
         current = config()
         current["account_balance_notifications"]["providers"]["hytron"]["enabled"] = False
+        wecom = {"corp_id": "test-corp", "agent_id": "1000001", "secret": "test-secret",
+                 "proxy_base": "https://wecom.example", "to_user": "@all"}
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(admin, "CONFIG_PATH", Path(directory) / "config.json"), \
                 patch.object(admin, "current_config", return_value=current), \
                 patch.object(admin, "_read_provider_balance", return_value=500), \
-                patch.object(admin, "_account_balance_pushplus_config", return_value=("test-token", "wecom-test")), \
+                patch.object(admin, "_account_balance_wecom_config", return_value=wecom), \
                 patch.object(admin, "telegram_call") as telegram, \
-                patch.object(admin.requests, "post", side_effect=[response({"code": 903}), response({"code": 200})]) as post:
+                patch.object(notifications, "_WECOM_TOKENS", {}), \
+                patch.object(admin.requests, "get", side_effect=[
+                    response({"errcode": 0, "access_token": "old-token", "expires_in": 7200}),
+                    response({"errcode": 0, "access_token": "new-token", "expires_in": 7200}),
+                ]) as get, \
+                patch.object(admin.requests, "post", side_effect=[
+                    response({"errcode": 42001}), response({"errcode": 0, "invaliduser": "missing"}),
+                    response({"errcode": 0}),
+                ]) as post:
             first = admin.refresh_account_balances()
-            self.assertIn("code=903", first["accounts"][0]["notification_error"])
+            self.assertIn("接收成员无效", first["accounts"][0]["notification_error"])
             second = admin.refresh_account_balances()
             self.assertEqual(second["accounts"][0]["notification_error"], "")
             admin.refresh_account_balances()
             telegram.assert_called_once()
-            self.assertEqual(post.call_count, 2)
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual(get.call_args.args[0], "https://wecom.example/cgi-bin/gettoken")
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            self.assertEqual(post.call_count, 3)
             args, kwargs = post.call_args
-            self.assertEqual(args[0], "https://www.pushplus.plus/send")
-            self.assertEqual(kwargs["json"]["channel"], "cp")
-            self.assertEqual(kwargs["json"]["option"], "wecom-test")
-            self.assertIn("余额低于阈值", kwargs["json"]["content"])
+            self.assertEqual(args[0], "https://wecom.example/cgi-bin/message/send")
+            self.assertEqual(kwargs["params"], {"access_token": "new-token"})
+            self.assertEqual(kwargs["json"]["touser"], "@all")
+            self.assertEqual(kwargs["json"]["agentid"], 1000001)
+            self.assertEqual(kwargs["json"]["msgtype"], "text")
+            text = kwargs["json"]["text"]["content"]
+            self.assertIn("余额低于阈值", text)
+            self.assertNotIn("<b>", text)
 
     def test_failed_account_read_keeps_saved_baseline_and_merges_provider_results(self):
         with tempfile.TemporaryDirectory() as directory:

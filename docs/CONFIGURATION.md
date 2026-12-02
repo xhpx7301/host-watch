@@ -178,8 +178,8 @@ sudo journalctl -u vmiss-monitor.service -n 50 --no-pager
 
 库存大盘、库存监控和库存通知可按商家分别设置自动/手动模式及检查间隔；监控与通知另有手动刷新按钮。VPS 补货抢购按商家分别设置极速、精准或手动策略及检查间隔，仍由启动/暂停按钮控制任务。旧配置会把原有全局间隔继承为各商家的初始值。保存及运行操作会显示处理中并暂时禁用控件，避免重复请求；检查账户、单次商品测试等使用当前表单内容，不要求先保存，运行中的停止按钮始终可操作。结果通过固定浮动提示显示，商品库存测试另有商品内结果。成功提示约 6 秒后收起，失败提示保留到手动关闭。新增、删除或修改会让对应卡片的保存按钮显示未保存状态。保存会自动应用，无需再登录服务器重启；刷新状态只读取最近记录。
 
-## 账户余额的 PushPlus 通知
+## 账户余额的企业微信自建应用通知
 
-原生部署在 `/etc/vmiss-monitor-admin.env` 中设置 `HOSTWATCH_BALANCE_PUSHPLUS_TOKEN` 和 `HOSTWATCH_BALANCE_PUSHPLUS_OPTION`，再重启 `hostwatch.service`。Docker 部署可在 Compose 的 `.env` 中设置同名变量，再执行 `docker compose up -d hostwatch` 更新服务。`OPTION` 填已配置的企业微信应用编码，发送渠道为 `cp`。
+原生部署在 `/etc/vmiss-monitor-admin.env` 中设置 `HOSTWATCH_BALANCE_WECOM_CORP_ID`、`HOSTWATCH_BALANCE_WECOM_AGENT_ID` 和 `HOSTWATCH_BALANCE_WECOM_SECRET`，再重启 `hostwatch.service`。Docker 部署可在 Compose 的 `.env` 中设置同名变量，再执行 `docker compose up -d hostwatch` 更新服务。可用 `HOSTWATCH_BALANCE_WECOM_PROXY_BASE` 指定 HTTPS API 代理，用 `HOSTWATCH_BALANCE_WECOM_TO_USER` 指定接收成员。默认值 `@all` 表示应用可见范围内的全部成员，消息类型为文本。
 
-PushPlus 和 Telegram 都使用已保存的余额变化和低余额规则。单个渠道发送失败时，下次余额检查仅重试未成功的渠道。可在「账户余额通知」中点击「测试通知」，分别查看已配置渠道的结果。
+企业微信和 Telegram 都使用已保存的余额变化和低余额规则。单个渠道发送失败时，下次余额检查仅重试未成功的渠道。可在「账户余额通知」中点击「测试通知」，查看已配置渠道的发送结果。

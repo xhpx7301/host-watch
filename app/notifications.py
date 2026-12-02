@@ -1,9 +1,12 @@
-"""Shared notification formatting and PushPlus delivery."""
+"""Shared notification formatting and WeCom app delivery."""
 from __future__ import annotations
 
 from html import escape
+import hashlib
 import math
 import re
+import threading
+import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
@@ -25,25 +28,80 @@ CNY_RATES = {
 }
 
 
-def send_pushplus_message(token: str, option: str, title: str, content_html: str) -> None:
-    if not option:
-        raise ValueError("缺少 PushPlus 企业微信应用编码")
-    payload = {"token": token, "title": title, "content": content_html.replace("\n", "<br>"),
-               "channel": "cp", "option": option}
+_WECOM_TOKENS: dict[tuple[str, str, bytes], tuple[str, float]] = {}
+_WECOM_TOKEN_LOCK = threading.Lock()
+_WECOM_TOKEN_ERRORS = {40014, 41001, 42001}
+
+
+def _wecom_request(base: str, endpoint: str, params: dict, payload: dict | None = None) -> dict:
+    url = f"{base}/cgi-bin/{endpoint}"
     try:
-        response = requests.post("https://www.pushplus.plus/send", json=payload,
-                                 timeout=(5, 5), allow_redirects=False)
+        if payload is None:
+            response = requests.get(url, params=params, timeout=(5, 8), allow_redirects=False)
+        else:
+            response = requests.post(url, params=params, json=payload, timeout=(5, 8), allow_redirects=False)
     except requests.RequestException:
-        raise ValueError("PushPlus 连接失败或超时") from None
+        raise ValueError(f"企业微信 {endpoint} 连接失败或超时") from None
     if response.status_code != 200:
-        raise ValueError(f"PushPlus 返回 HTTP {response.status_code}")
+        raise ValueError(f"企业微信 {endpoint} 返回 HTTP {response.status_code}")
     try:
         body = response.json()
     except ValueError:
-        raise ValueError("PushPlus 响应无效") from None
-    code = body.get("code") if isinstance(body, dict) else None
-    if code != 200:
-        raise ValueError(f"PushPlus 返回 code={code}" if type(code) is int else "PushPlus 响应无效")
+        raise ValueError(f"企业微信 {endpoint} 响应无效") from None
+    if not isinstance(body, dict) or type(body.get("errcode")) is not int:
+        raise ValueError(f"企业微信 {endpoint} 响应无效")
+    return body
+
+
+def _wecom_access_token(base: str, corp_id: str, secret: str, rejected_token: str | None) -> str:
+    key = (base, corp_id, hashlib.sha256(secret.encode()).digest())
+    with _WECOM_TOKEN_LOCK:
+        token, expires_at = _WECOM_TOKENS.get(key, ("", 0))
+        if token and token != rejected_token and time.monotonic() < expires_at:
+            return token
+        _WECOM_TOKENS.pop(key, None)
+        body = _wecom_request(base, "gettoken", {"corpid": corp_id, "corpsecret": secret})
+        if body["errcode"] != 0:
+            raise ValueError(f"企业微信 gettoken 返回 errcode={body['errcode']}")
+        token, ttl = body.get("access_token"), body.get("expires_in")
+        if not isinstance(token, str) or not token or type(ttl) is not int or ttl <= 0:
+            raise ValueError("企业微信 gettoken 响应缺少有效令牌或有效期")
+        _WECOM_TOKENS[key] = (token, time.monotonic() + ttl - min(200, ttl // 2))
+        return token
+
+
+def send_wecom_message(config: dict[str, str], title: str, content: str) -> None:
+    agent_id = config["agent_id"]
+    if (not config["corp_id"] or not config["secret"]
+            or not re.fullmatch(r"[0-9]{1,12}", agent_id) or int(agent_id) <= 0):
+        raise ValueError("请检查企业微信企业 ID、应用 ID 和 Secret")
+    base = (config["proxy_base"] or "https://qyapi.weixin.qq.com").rstrip("/").removesuffix("/cgi-bin")
+    try:
+        parts = urlsplit(base)
+        valid_base = parts.scheme == "https" and parts.hostname and not (parts.username or parts.password or parts.query or parts.fragment)
+    except ValueError:
+        valid_base = False
+    if not valid_base:
+        raise ValueError("企业微信 API 代理必须使用 HTTPS，且地址不能含凭据、查询参数或片段")
+
+    text = f"{title}\n\n{content}"
+    raw = text.encode("utf-8")
+    if len(raw) > 2048:
+        text = raw[:2045].decode("utf-8", "ignore") + "..."
+    payload = {"touser": config["to_user"] or "@all", "agentid": int(agent_id), "msgtype": "text",
+               "text": {"content": text}, "safe": 0}
+    token = None
+    for attempt in range(2):
+        token = _wecom_access_token(base, config["corp_id"], config["secret"], rejected_token=token)
+        body = _wecom_request(base, "message/send", {"access_token": token}, payload)
+        code = body["errcode"]
+        if code in _WECOM_TOKEN_ERRORS and attempt == 0:
+            continue
+        if code != 0:
+            raise ValueError(f"企业微信 message/send 返回 errcode={code}")
+        if any(body.get(key) for key in ("invaliduser", "invalidparty", "invalidtag", "unlicenseduser")):
+            raise ValueError("企业微信部分接收成员无效或无许可")
+        return
 
 
 def hardware_text(raw: str) -> str:
