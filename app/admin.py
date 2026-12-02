@@ -5999,13 +5999,14 @@ def refresh_account_balances(selected_accounts: list[dict] | None = None, manual
                         elif not wecom_config:
                             notification_errors.append("Telegram 尚未配置，提醒将在配置完成后重试")
                     if wecom_reasons:
+                        icon = "⚠️" if "余额低于阈值" in wecom_reasons else "💰"
                         content = "\n".join([
                             *_account_balance_message_lines(merchant, name, balance_text, telegram=False),
-                            f"触发条件：{'、'.join(wecom_reasons)}", f"🕒 检查时间：{checked_at}",
-                            f"官网充值：{merchant['url']}",
+                            f"🔔 触发条件：{'、'.join(wecom_reasons)}", f"🕒 检查时间：{checked_at}",
+                            f"💳 官网充值：{merchant['url']}",
                         ])
                         try:
-                            send_wecom_message(wecom_config, title, content)
+                            send_wecom_message(wecom_config, f"{icon} {title}", content)
                             record.pop("wecom_pending")
                         except ValueError as exc:
                             notification_errors.append(str(exc))
@@ -6102,7 +6103,7 @@ def send_account_balance_test_notification(selected_accounts: list[dict] | None 
             errors.append(f"Telegram 测试通知发送失败：{str(exc)[:180]}")
     if wecom_config:
         try:
-            send_wecom_message(wecom_config, title, test_content(False))
+            send_wecom_message(wecom_config, f"🧪 {title}", test_content(False))
             results.append("企业微信已发送")
         except ValueError as exc:
             errors.append(f"企业微信测试通知发送失败：{exc}")

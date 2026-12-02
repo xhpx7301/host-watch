@@ -186,7 +186,9 @@ class AccountBalanceTests(unittest.TestCase):
             self.assertEqual(kwargs["json"]["agentid"], 1000001)
             self.assertEqual(kwargs["json"]["msgtype"], "text")
             text = kwargs["json"]["text"]["content"]
-            self.assertIn("余额低于阈值", text)
+            self.assertTrue(text.startswith("⚠️ HostWatch · $ 账户余额提醒\n\n"))
+            self.assertIn("🔔 触发条件：余额低于阈值", text)
+            self.assertIn("💳 官网充值：", text)
             self.assertNotIn("<b>", text)
 
     def test_failed_account_read_keeps_saved_baseline_and_merges_provider_results(self):
