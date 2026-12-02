@@ -28,7 +28,7 @@ from auth import DEFAULT_USERS_PATH, authentication_required, authorized, creden
 from catalog import CatalogBusy, CatalogService
 from affiliates import AFFILIATE_PROVIDERS, DEFAULT_AFFILIATES, PROVIDERS, affiliate_purchase_url, effective_coupon, normalize_affiliate_accounts, normalize_affiliate_coupons, normalize_affiliate_notes, normalize_affiliate_rates, normalize_affiliates, normalize_merchant_order
 from time_utils import beijing_iso, format_beijing
-from notifications import hardware_text, hytron_resource_message, network_text, purchase_button, seckill_order_message, stock_message, telegram_region
+from notifications import hardware_text, hytron_resource_message, network_text, purchase_button, seckill_order_message, send_pushplus_message, stock_message, telegram_region
 import egress
 import narwhal_orders
 
@@ -5470,6 +5470,10 @@ class TelegramAPIError(ValueError):
     pass
 
 
+class BalanceNotificationDeliveryError(ValueError):
+    pass
+
+
 def telegram_call(token: str, method: str, **payload) -> dict:
     try:
         response = requests.post(
@@ -5834,10 +5838,12 @@ def _account_balance_state() -> dict:
         for row in data["accounts"].values():
             if (not isinstance(row, dict) or (row.get("balance_cents") is not None
                     and (type(row["balance_cents"]) is not int or row["balance_cents"] < 0))
-                    or type(row.get("below_threshold", False)) is not bool
-                    or not isinstance(row.get("pending", []), list)
-                    or any(item not in {"余额变化", "余额低于阈值"} for item in row.get("pending", []))):
+                    or type(row.get("below_threshold", False)) is not bool):
                 raise ValueError()
+            for key in ("pending", "pushplus_pending"):
+                reasons = row.get(key, [])
+                if not isinstance(reasons, list) or any(item not in ("余额变化", "余额低于阈值") for item in reasons):
+                    raise ValueError()
         return data
     except (OSError, ValueError, TypeError):
         raise ValueError("账户余额通知状态损坏，已停止触发，请先检查状态文件") from None
@@ -5859,8 +5865,9 @@ def _save_account_balance_state(value: dict) -> None:
             os.unlink(name)
 
 
-def _account_balance_triggers(previous: dict | None, balance_cents: int, settings: dict) -> list[str]:
-    reasons = list(previous.get("pending", [])) if previous else []
+def _account_balance_triggers(previous: dict | None, balance_cents: int, settings: dict,
+                              pending_key: str = "pending") -> list[str]:
+    reasons = list(previous.get(pending_key, [])) if previous else []
     previous_balance = previous.get("balance_cents") if previous else None
     if (settings["balance_change_enabled"] and previous_balance is not None
             and previous_balance != balance_cents and "余额变化" not in reasons):
@@ -5891,6 +5898,19 @@ def _telegram_account_label(value: object) -> str:
     return label.replace("@", "&#8203;@")
 
 
+def _account_balance_pushplus_config() -> tuple[str, str]:
+    return (os.getenv("HOSTWATCH_BALANCE_PUSHPLUS_TOKEN", "").strip(),
+            os.getenv("HOSTWATCH_BALANCE_PUSHPLUS_OPTION", "").strip())
+
+
+def _account_balance_message_lines(merchant: dict, name: str, balance_text: str) -> list[str]:
+    return [
+        f"🏪 <b>商家：</b>{escape(merchant['name'])}",
+        f"👤 <b>账户：</b>{_telegram_account_label(name)}",
+        f"💰 <b>当前余额：</b>{escape(balance_text)}",
+    ]
+
+
 def refresh_account_balances(selected_accounts: list[dict] | None = None, manual: bool = False,
                             providers: set[str] | None = None) -> dict:
     if not ACCOUNT_BALANCE_RUN_LOCK.acquire(blocking=False):
@@ -5899,6 +5919,7 @@ def refresh_account_balances(selected_accounts: list[dict] | None = None, manual
         config = current_config()
         settings = config["account_balance_notifications"]
         provider_settings = settings.get("providers", {})
+        pushplus_token, pushplus_option = _account_balance_pushplus_config()
         previous_state = _account_balance_state()
         state_accounts = previous_state["accounts"]
         output = []
@@ -5945,18 +5966,26 @@ def refresh_account_balances(selected_accounts: list[dict] | None = None, manual
                               "below_threshold": provider_config["low_balance_enabled"] and balance_cents < provider_config.get(
                                   "low_balance_threshold_minor", round(provider_config["low_balance_threshold"] * provider_config.get("minor_factor", 100))),
                               "pending": reasons, "updated_at": beijing_iso()}
-                    notification_error = ""
-                    if reasons and not manual:
+                    pushplus_reasons = (_account_balance_triggers(old, balance_cents, provider_config, "pushplus_pending")
+                                        if pushplus_token and not manual else [])
+                    if pushplus_reasons:
+                        record["pushplus_pending"] = pushplus_reasons
+                    notification_errors = []
+                    if reasons or pushplus_reasons:
+                        merchant = ACCOUNT_BALANCE_MERCHANTS[provider]
+                        symbol = provider_config.get("currency_symbol", "$")
+                        title = f"HostWatch · {symbol} 账户余额提醒"
+                        details = _account_balance_message_lines(
+                            merchant, name, f"{symbol}{balance_cents / provider_config.get('minor_factor', 100):.2f}",
+                        )
+                        checked_at = f"🕒 <b>检查时间：</b>{format_beijing(record['updated_at'])}"
+                    if reasons:
                         token, chat_id = effective_telegram(latest, "account_balance")
                         if token and chat_id:
-                            merchant = ACCOUNT_BALANCE_MERCHANTS[provider]
                             message = "\n".join([
-                                f"💰 <b>HostWatch · {escape(provider_config.get('currency_symbol', '$'))} 账户余额提醒</b>",
-                                f"🏪 <b>商家：</b>{escape(merchant['name'])}",
-                                f"👤 <b>账户：</b>{_telegram_account_label(name)}",
-                                f"💰 <b>当前余额：</b>{provider_config.get('currency_symbol', '$')}{balance_cents / provider_config.get('minor_factor', 100):.2f}",
+                                f"💰 <b>{escape(title)}</b>", *details,
                                 f"触发条件：{'、'.join(reasons)}",
-                                f"🕒 <b>检查时间：</b>{format_beijing(record['updated_at'])}",
+                                checked_at,
                             ])
                             try:
                                 telegram_call(token, "sendMessage", chat_id=chat_id, text=message,
@@ -5964,9 +5993,17 @@ def refresh_account_balances(selected_accounts: list[dict] | None = None, manual
                                               reply_markup=_account_balance_topup_keyboard([provider]))
                                 record["pending"] = []
                             except (TelegramAPIError, requests.RequestException, ValueError) as exc:
-                                notification_error = str(exc)[:200]
-                        else:
-                            notification_error = "Telegram 尚未配置，提醒将在配置完成后重试"
+                                notification_errors.append(f"Telegram：{str(exc)[:180]}")
+                        elif not pushplus_token:
+                            notification_errors.append("Telegram 尚未配置，提醒将在配置完成后重试")
+                    if pushplus_reasons:
+                        content = "\n".join([*details, f"触发条件：{'、'.join(pushplus_reasons)}", checked_at,
+                                             f"<a href=\"{escape(merchant['url'])}\">前往官网充值余额</a>"])
+                        try:
+                            send_pushplus_message(pushplus_token, pushplus_option, title, content)
+                            record.pop("pushplus_pending")
+                        except ValueError as exc:
+                            notification_errors.append(str(exc))
                     if not manual:
                         state_accounts[key] = record
                     output.append({"provider": provider, "currency": provider_config.get("currency", "USD"),
@@ -5974,7 +6011,7 @@ def refresh_account_balances(selected_accounts: list[dict] | None = None, manual
                         "name": name, "email": account["username"],
                         "balance": balance_cents / provider_config.get("minor_factor", 100),
                         "balance_cents": balance_cents, "checked_at": record["updated_at"],
-                        "notification_error": notification_error})
+                        "notification_error": "；".join(notification_errors)})
                 except (OSError, ValueError, requests.RequestException) as exc:
                     email = account.get("username", "") if account else ""
                     errors.append(f"{name}：{str(exc)[:180]}")
@@ -6010,8 +6047,9 @@ def refresh_account_balances(selected_accounts: list[dict] | None = None, manual
 def send_account_balance_test_notification(selected_accounts: list[dict] | None = None) -> dict:
     config = current_config()
     token, chat_id = effective_telegram(config, "account_balance")
-    if not token or not chat_id:
-        raise ValueError("请先启用并保存账户余额通知对应的 Telegram 机器人和接收 Chat ID")
+    pushplus_token, pushplus_option = _account_balance_pushplus_config()
+    if not (token and chat_id) and not pushplus_token:
+        raise ValueError("请先配置账户余额通知的 Telegram 或 PushPlus 渠道")
     accounts = selected_accounts if selected_accounts is not None else []
     if not isinstance(accounts, list) or len(accounts) > 100:
         raise ValueError("测试通知账户列表无效")
@@ -6034,25 +6072,32 @@ def send_account_balance_test_notification(selected_accounts: list[dict] | None 
         balance = row.get("balance") if row else None
         symbol = config["account_balance_notifications"]["providers"][key[0]].get("currency_symbol", "$")
         balance_text = f"{symbol}{float(balance):.2f}" if balance is not None else "尚未查询"
-        lines.extend([
-            f"🏪 <b>商家：</b>{escape(merchant['name'])}",
-            f"👤 <b>账户：</b>{_telegram_account_label(name)}",
-            f"💰 <b>当前余额：</b>{balance_text}",
-        ])
-    message = "\n".join([
-        "🧪 <b>HostWatch · 账户余额通知测试</b>",
-        "这是一条手动测试消息，用于确认账户余额通知机器人和接收 Chat ID 配置正常。",
+        lines.extend(_account_balance_message_lines(merchant, name, balance_text))
+    title = "HostWatch · 账户余额通知测试"
+    content = "\n".join([
+        "这是一条手动测试消息，用于验证账户余额通知渠道。",
         *(lines or ["未选择账户；请在页面选择需要监控的账户。"]),
         f"🕒 <b>测试时间：</b>{format_beijing(beijing_iso())}",
     ])
-    try:
-        telegram_call(token, "sendMessage", chat_id=chat_id, text=message,
-                      parse_mode="HTML", disable_web_page_preview=True,
-                      reply_markup=_account_balance_topup_keyboard([item.get("provider") for item in accounts
-                                                                    if isinstance(item, dict)]))
-    except (TelegramAPIError, requests.RequestException, ValueError) as exc:
-        raise TelegramAPIError(f"Telegram 测试通知发送失败：{str(exc)[:180]}") from exc
-    return {"ok": True, "message": "账户余额通知测试消息已发送至 Telegram。"}
+    results = []
+    errors = []
+    if token and chat_id:
+        try:
+            telegram_call(token, "sendMessage", chat_id=chat_id, text=f"🧪 <b>{title}</b>\n{content}",
+                          parse_mode="HTML", disable_web_page_preview=True,
+                          reply_markup=_account_balance_topup_keyboard([item["provider"] for item in accounts]))
+            results.append("Telegram 已发送")
+        except (requests.RequestException, ValueError) as exc:
+            errors.append(f"Telegram 测试通知发送失败：{str(exc)[:180]}")
+    if pushplus_token:
+        try:
+            send_pushplus_message(pushplus_token, pushplus_option, title, content)
+            results.append("PushPlus 已受理")
+        except ValueError as exc:
+            errors.append(f"PushPlus 测试通知发送失败：{exc}")
+    if not results:
+        raise BalanceNotificationDeliveryError("；".join(errors))
+    return {"ok": True, "partial": bool(errors), "message": "；".join(results + errors)}
 
 
 def _account_balance_loop() -> None:
@@ -7400,7 +7445,7 @@ class Handler(BaseHTTPRequestHandler):
                     or value["vps_seckill"]["accounts"] != current["vps_seckill"]["accounts"]):
                 ACCOUNT_BALANCE_WAKE.set()
         except (OSError, ValueError, json.JSONDecodeError) as exc:
-            status = 502 if isinstance(exc, TelegramAPIError) else (413 if "请求体大小" in str(exc) else 400)
+            status = 502 if isinstance(exc, (TelegramAPIError, BalanceNotificationDeliveryError)) else (413 if "请求体大小" in str(exc) else 400)
             self._send(status, "application/json; charset=utf-8", json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8"))
             return
         try:

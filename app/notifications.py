@@ -1,10 +1,13 @@
-"""Shared display formatting for Telegram stock alerts and explicit test results."""
+"""Shared notification formatting and PushPlus delivery."""
 from __future__ import annotations
 
 from html import escape
 import math
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
+
+import requests
+
 from time_utils import format_beijing
 
 
@@ -20,6 +23,27 @@ CNY_RATES = {
     "JPY": 0.048, "EUR": 7.8, "GBP": 9.05, "KRW": 0.0052, "RUB": 0.08, "INR": 0.086, "TRY": 0.2,
     "THB": 0.2, "VND": 0.00029, "IDR": 0.00045, "MYR": 1.62, "BRL": 1.35, "PHP": 0.126, "CHF": 8.1,
 }
+
+
+def send_pushplus_message(token: str, option: str, title: str, content_html: str) -> None:
+    if not option:
+        raise ValueError("缺少 PushPlus 企业微信应用编码")
+    payload = {"token": token, "title": title, "content": content_html.replace("\n", "<br>"),
+               "channel": "cp", "option": option}
+    try:
+        response = requests.post("https://www.pushplus.plus/send", json=payload,
+                                 timeout=(5, 5), allow_redirects=False)
+    except requests.RequestException:
+        raise ValueError("PushPlus 连接失败或超时") from None
+    if response.status_code != 200:
+        raise ValueError(f"PushPlus 返回 HTTP {response.status_code}")
+    try:
+        body = response.json()
+    except ValueError:
+        raise ValueError("PushPlus 响应无效") from None
+    code = body.get("code") if isinstance(body, dict) else None
+    if code != 200:
+        raise ValueError(f"PushPlus 返回 code={code}" if type(code) is int else "PushPlus 响应无效")
 
 
 def hardware_text(raw: str) -> str:

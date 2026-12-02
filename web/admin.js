@@ -351,7 +351,7 @@ async function testAccountBalanceNotification() {
       .map(input => ({ provider: input.dataset.balanceAccount, account_id: input.dataset.balanceId }));
     const result = await requestJSON("/api/account-balance/test-notification", { method: "POST",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accounts }) });
-    setMessage(result.message || "余额通知测试消息已发送。", "success");
+    setMessage(result.message || "余额通知测试消息已发送。", result.partial ? "error" : "success");
   } catch (error) { setMessage(error.message, "error"); }
   finally { button.disabled = false; button.textContent = "测试通知"; }
 }
